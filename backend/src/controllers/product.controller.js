@@ -507,116 +507,116 @@ export const filterProducts = async (req, res) => {
 // (User) SEARCH PRODUCTS
 // =============================
 export const searchProducts = async (req, res) => {
-  try {
-      const { q, category } = req.query;
+    try {
+        const { q, category } = req.query;
 
-      if (!q) {
-          return res.status(400).json({
-              message: "Search query is required",
-          });
-      }
+        if (!q) {
+            return res.status(400).json({
+                message: "Search query is required",
+            });
+        }
 
-      const filter = {
-          isActive: true,
-          $or: [
-              { $text: { $search: q } },
-              { name: { $regex: q, $options: "i" } },
-          ],
-      };
+        const filter = {
+            isActive: true,
+            $or: [
+                { $text: { $search: q } },
+                { name: { $regex: q, $options: "i" } },
+            ],
+        };
 
-      if (category) {
-          filter.category = new mongoose.Types.ObjectId(category);
-      }
+        if (category) {
+            filter.category = new mongoose.Types.ObjectId(category);
+        }
 
-      const products = await Product.find(filter, {
-          score: { $meta: "textScore" },
-      })
-          .populate("category", "name parent slug")
-          .populate("parentCategory", "name slug")
-          .sort({ score: { $meta: "textScore" } })
-          .limit(20);
+        const products = await Product.find(filter, {
+            score: { $meta: "textScore" },
+        })
+            .populate("category", "name parent slug")
+            .populate("parentCategory", "name slug")
+            .sort({ score: { $meta: "textScore" } })
+            .limit(20);
 
-      return res.status(200).json({
-          success: true,
-          count: products.length,
-          products,
-      });
-  } catch (error) {
-      console.error("searchProducts", error);
-      return res.status(500).json({
-          message: "Error while searching products",
-      });
-  }
+        return res.status(200).json({
+            success: true,
+            count: products.length,
+            products,
+        });
+    } catch (error) {
+        console.error("searchProducts", error);
+        return res.status(500).json({
+            message: "Error while searching products",
+        });
+    }
 };
 
 // =============================
 // (User) RELATED PRODUCTS
 // =============================
 export const getRelatedProducts = async (req, res) => {
-  try {
-    const { productId } = req.params;
+    try {
+        const { productId } = req.params;
 
-    // Get current product
-    const currentProduct = await Product.findById(productId);
+        // Get current product
+        const currentProduct = await Product.findById(productId);
 
-    if (!currentProduct) {
-      return res.status(404).json({
-        message: "Product not found",
-      });
-    }
+        if (!currentProduct) {
+            return res.status(404).json({
+                message: "Product not found",
+            });
+        }
 
-    // Find related products
-    let relatedProducts = await Product.find({
-      _id: { $ne: productId },
-      isActive: true,
-      $or: [
-        { category: currentProduct.category },
-        { parentCategory: currentProduct.parentCategory },
-      ],
-    })
-      .populate("category", "name parent slug")
-      .populate("parentCategory", "name slug")
-      .sort({ isFeatured: -1, createdAt: -1 })
-      .limit(8);
-
-    // Fallback to random products
-    if (relatedProducts.length === 0) {
-      relatedProducts = await Product.aggregate([
-        {
-          $match: {
-            _id: { $ne: currentProduct._id },
+        // Find related products
+        let relatedProducts = await Product.find({
+            _id: { $ne: productId },
             isActive: true,
-          },
-        },
-        {
-          $sample: { size: 8 },
-        },
-      ]);
+            $or: [
+                { category: currentProduct.category },
+                { parentCategory: currentProduct.parentCategory },
+            ],
+        })
+            .populate("category", "name parent slug")
+            .populate("parentCategory", "name slug")
+            .sort({ isFeatured: -1, createdAt: -1 })
+            .limit(8);
 
-      relatedProducts = await Product.populate(relatedProducts, [
-        {
-          path: "category",
-          select: "name parent",
-        },
-        {
-          path: "parentCategory",
-          select: "name",
-        },
-      ]);
+        // Fallback to random products
+        if (relatedProducts.length === 0) {
+            relatedProducts = await Product.aggregate([
+                {
+                    $match: {
+                        _id: { $ne: currentProduct._id },
+                        isActive: true,
+                    },
+                },
+                {
+                    $sample: { size: 8 },
+                },
+            ]);
+
+            relatedProducts = await Product.populate(relatedProducts, [
+                {
+                    path: "category",
+                    select: "name parent",
+                },
+                {
+                    path: "parentCategory",
+                    select: "name",
+                },
+            ]);
+        }
+
+        return res.status(200).json({
+            success: true,
+            count: relatedProducts.length,
+            products: relatedProducts,
+        });
+    } catch (error) {
+        console.error("getRelatedProducts", error);
+
+        return res.status(500).json({
+            message: "Error while fetching related products",
+        });
     }
-
-    return res.status(200).json({
-      success: true,
-      count: relatedProducts.length,
-      products: relatedProducts,
-    });
-  } catch (error) {
-    console.error("getRelatedProducts", error);
-
-    return res.status(500).json({
-      message: "Error while fetching related products",
-    });
-  }
 };
 
 // =============================
@@ -630,7 +630,7 @@ export const getProductsBySubcategories = async (req, res) => {
         const subcategories = await Category.find({
             parent: parentCategoryId,
             isActive: true,
-        }).select('_id name slug');
+        }).select("_id name slug");
 
         if (!subcategories || subcategories.length === 0) {
             return res.status(200).json({
@@ -645,8 +645,8 @@ export const getProductsBySubcategories = async (req, res) => {
                 category: subcat._id,
                 isActive: true,
             })
-                .populate('category', 'name slug')
-                .populate('parentCategory', 'name slug')
+                .populate("category", "name slug")
+                .populate("parentCategory", "name slug")
                 .sort({ isFeatured: -1, createdAt: -1 }) // featured first
                 .lean();
 
@@ -664,9 +664,9 @@ export const getProductsBySubcategories = async (req, res) => {
             products: validProducts,
         });
     } catch (error) {
-        console.error('getProductsBySubcategories', error);
+        console.error("getProductsBySubcategories", error);
         return res.status(500).json({
-            message: 'Error while fetching products by subcategories',
+            message: "Error while fetching products by subcategories",
         });
     }
 };
@@ -680,11 +680,14 @@ export const reorderProductImages = async (req, res) => {
         const { images } = req.body; // full ordered array of existing URLs
 
         if (!Array.isArray(images) || images.length === 0) {
-            return res.status(400).json({ message: "Images array is required" });
+            return res
+                .status(400)
+                .json({ message: "Images array is required" });
         }
 
         const product = await Product.findById(productId);
-        if (!product) return res.status(404).json({ message: "Product not found" });
+        if (!product)
+            return res.status(404).json({ message: "Product not found" });
 
         // Validate — every URL in the request must already exist on the product
         // Prevents injection of foreign URLs
@@ -693,7 +696,8 @@ export const reorderProductImages = async (req, res) => {
 
         if (!allValid || images.length !== product.images.length) {
             return res.status(400).json({
-                message: "Images array must contain exactly the same URLs as the current product images",
+                message:
+                    "Images array must contain exactly the same URLs as the current product images",
             });
         }
 
@@ -707,7 +711,9 @@ export const reorderProductImages = async (req, res) => {
         });
     } catch (error) {
         console.error("reorderProductImages", error);
-        return res.status(500).json({ message: "Error while reordering images" });
+        return res
+            .status(500)
+            .json({ message: "Error while reordering images" });
     }
 };
 
@@ -760,6 +766,14 @@ const escapeXml = (str = "") =>
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&apos;");
 
+const money = (n) => `${Number(n).toFixed(2)} INR`;
+
+const priceTags = ({ originalPrice, discountedPrice }) =>
+    originalPrice > discountedPrice
+        ? `<g:price>${money(originalPrice)}</g:price>
+            <g:sale_price>${money(discountedPrice)}</g:sale_price>`
+        : `<g:price>${money(discountedPrice)}</g:price>`;
+
 const MERCHANT_BASE_URL = "https://paanshala.com";
 
 export const generateGoogleMerchantFeed = async (req, res) => {
@@ -804,12 +818,8 @@ export const generateGoogleMerchantFeed = async (req, res) => {
             <g:image_link>${escapeXml(imageLink)}</g:image_link>
             ${additionalImages}
             <g:availability>${availability}</g:availability>
-            <g:price>${variant.discountedPrice}.00 INR</g:price>
-            ${
-                variant.originalPrice > variant.discountedPrice
-                    ? `<g:sale_price>${variant.discountedPrice}.00 INR</g:sale_price>`
-                    : ""
-            }
+            ${priceTags(variant)}
+            <g:size>Set of ${variant.setSize}</g:size>
             <g:condition>new</g:condition>
             <g:brand>Paanshala</g:brand>
             <g:product_type>${escapeXml(categoryName)}</g:product_type>
@@ -831,11 +841,7 @@ export const generateGoogleMerchantFeed = async (req, res) => {
             ${additionalImages}
             <g:availability>${availability}</g:availability>
             <g:price>${product.discountedPrice}.00 INR</g:price>
-            ${
-                product.originalPrice > product.discountedPrice
-                    ? `<g:sale_price>${product.discountedPrice}.00 INR</g:sale_price>`
-                    : ""
-            }
+            ${priceTags(product)}
             <g:condition>new</g:condition>
             <g:brand>Paanshala</g:brand>
             <g:product_type>${escapeXml(categoryName)}</g:product_type>
