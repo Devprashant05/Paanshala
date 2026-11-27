@@ -12,6 +12,8 @@ import { useGuestCartStore } from "@/stores/useGuestCartStore";
 import { useCategoryStore } from "@/stores/useCategoryStore";
 import { ShoppingBag, X, Sparkles, Package, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getLineTotal } from "@/lib/pricing";
+import { trackProductEvent } from "@/lib/metaPixel";
 import { useCartUIStore } from "@/stores/useCartUIStore";
 import { useScheduleStore } from "@/stores/useScheduleStore";
 import {
@@ -33,6 +35,45 @@ const BOX_SIZES_NON_PAAN = [
   { size: 8, label: "8 Pack" },
   { size: 12, label: "12 Pack" },
 ];
+
+const isWeightProduct = (product) =>
+  Boolean(!product.isPaan && product.baseWeight);
+
+// Groups repeated box items into lines, priced the same way as the cart
+const getBoxLines = (boxItems) => {
+  const lines = new Map();
+
+  for (const { product, variantSetSize } of boxItems) {
+    const key = `${product._id}-${variantSetSize || "default"}`;
+    const line = lines.get(key);
+
+    if (line) {
+      line.quantity += 1;
+    } else {
+      const variant = variantSetSize
+        ? product.variants?.find((v) => v.setSize === variantSetSize)
+        : null;
+      lines.set(key, {
+        product,
+        variantSetSize,
+        quantity: 1,
+        unitPrice: (variant || product).discountedPrice || 0,
+      });
+    }
+  }
+
+  return [...lines.values()].map((line) => ({
+    ...line,
+    totalPrice: getLineTotal(
+      line.unitPrice,
+      line.quantity,
+      isWeightProduct(line.product),
+    ),
+  }));
+};
+
+const getBoxTotal = (boxItems) =>
+  getBoxLines(boxItems).reduce((sum, line) => sum + line.totalPrice, 0);
 
 function CreateYourPaanPageClient() {
   const searchParams = useSearchParams();
@@ -181,16 +222,7 @@ function CreateYourPaanPageClient() {
 
   /* ── total ── */
   const totalAmount = useMemo(
-    () =>
-      selectedItems.reduce((sum, item) => {
-        if (item.variantSetSize) {
-          const v = item.product.variants?.find(
-            (v) => v.setSize === item.variantSetSize,
-          );
-          return sum + (v?.discountedPrice || 0);
-        }
-        return sum + (item.product.discountedPrice || 0);
-      }, 0),
+    () => getBoxTotal(selectedItems),
     [selectedItems],
   );
 
@@ -214,15 +246,19 @@ function CreateYourPaanPageClient() {
       return;
     }
 
+    const added = [];
+    const failed = [];
+
     if (isAuthenticated) {
       for (const item of selectedItems) {
-        await addToCart({
+        const success = await addToCart({
           productId: item.product._id,
           quantity: 1,
           variantSetSize: item.variantSetSize,
         });
+        (success ? added : failed).push(item);
       }
-      openCart();
+      if (added.length) openCart();
     } else {
       for (const item of selectedItems) {
         const matchedVariant = item.variantSetSize
@@ -249,15 +285,40 @@ function CreateYourPaanPageClient() {
           price,
           originalPrice: origPrice,
           isPaan: item.product.isPaan,
+          isWeightProduct: isWeightProduct(item.product),
           variantSetSize: item.variantSetSize || null,
           quantity: 1,
         });
+        added.push(item);
       }
       openCart();
     }
 
-    setSelectedItems([]);
-    toast.success("Your custom paan box has been added to cart!");
+    // Meta Pixel: one AddToCart for everything that was added
+    if (added.length) {
+      trackProductEvent(
+        "AddToCart",
+        getBoxLines(added).map((line) => ({
+          productId: line.product._id,
+          isPaan: line.product.isPaan,
+          setSize: line.variantSetSize,
+          quantity: line.quantity,
+          price: line.totalPrice / line.quantity,
+        })),
+        getBoxTotal(added),
+      );
+    }
+
+    // Anything that failed stays in the box so it can be retried
+    setSelectedItems(failed);
+
+    if (failed.length) {
+      toast.error(
+        `${failed.length} item(s) couldn't be added. They're still in your box.`,
+      );
+    } else {
+      toast.success("Your custom paan box has been added to cart!");
+    }
   };
 
   const activeChildren = activeRoot?.children || [];
