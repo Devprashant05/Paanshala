@@ -36,3 +36,58 @@ export function trackProductEvent(event, items, value, eventID, attempt = 0) {
     eventID ? { eventID } : undefined,
   );
 }
+
+// The feed adds a set size only to paan IDs
+const toPixelItem = (productId, setSize, quantity, price) => ({
+  productId: String(productId),
+  isPaan: Boolean(setSize),
+  setSize,
+  quantity,
+  price,
+});
+
+export function trackCheckout(lines, value) {
+  try {
+    trackProductEvent(
+      "InitiateCheckout",
+      lines.map((l) =>
+        toPixelItem(l.productId, l.variantSetSize, l.quantity, l.price),
+      ),
+      value,
+    );
+  } catch (e) {
+    console.error("Meta InitiateCheckout failed", e);
+  }
+}
+
+export function trackPurchase(order) {
+  // Tracking must never interrupt checkout
+  try {
+    if (!order?._id) return;
+
+    const key = `meta_purchase_${order._id}`;
+    try {
+      if (localStorage.getItem(key)) return;
+    } catch {}
+
+    trackProductEvent(
+      "Purchase",
+      order.items.map((i) =>
+        toPixelItem(
+          i.product?._id || i.product,
+          i.variantSetSize,
+          i.quantity,
+          i.price,
+        ),
+      ),
+      order.totalAmount,
+      String(order._id), // Event ID
+    );
+
+    try {
+      localStorage.setItem(key, "1");
+    } catch {}
+  } catch (e) {
+    console.error("Meta Purchase failed", e);
+  }
+}

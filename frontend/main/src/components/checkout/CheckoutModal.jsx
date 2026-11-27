@@ -35,6 +35,7 @@ import { useCouponStore } from "@/stores/useCouponStore";
 import { usePageSettingsStore } from "@/stores/usePageSettingsStore";
 import { useScheduleStore } from "@/stores/useScheduleStore";
 import { useCategoryStore } from "@/stores/useCategoryStore";
+import { trackCheckout, trackPurchase } from "@/lib/metaPixel";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -121,7 +122,20 @@ export default function CheckoutModal() {
       router.push("/login");
       return;
     }
-    fetchCart();
+    // Meta Pixel: InitiateCheckout, sent after the fresh cart has loaded
+    fetchCart().then(() => {
+      const latestCart = useCartStore.getState().cart;
+      if (!latestCart?.items?.length) return;
+      trackCheckout(
+        latestCart.items.map((i) => ({
+          productId: i.product?._id || i.product,
+          variantSetSize: i.variantSetSize,
+          quantity: i.quantity,
+          price: i.price,
+        })),
+        latestCart.subtotal,
+      );
+    });
     fetchAddresses();
     fetchPageSettings();
     setStep(1);
@@ -256,6 +270,7 @@ export default function CheckoutModal() {
           redeemPoints: appliedRewardPoints,
         });
         if (!order) return;
+        trackPurchase(order);
         orderCompleted.current = true;
         closeCheckout();
         clearSchedule();
@@ -283,6 +298,7 @@ export default function CheckoutModal() {
       scheduledTime: scheduledTime || null,
     });
     if (!order) return;
+    trackPurchase(order);
     orderCompleted.current = true;
     closeCheckout();
     clearSchedule();

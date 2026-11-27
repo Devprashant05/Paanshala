@@ -6,6 +6,8 @@ import { Order } from "../models/order.model.js";
 import { Address } from "../models/address.model.js";
 import { Cart } from "../models/cart.model.js";
 import { Product } from "../models/product.model.js";
+import { getLinePricing, isValidQuantity } from "../utils/pricing.js";
+import { calculateCartTotals } from "../utils/cartCalculator.js";
 import { uploadPdfToCloudinary } from "../utils/cloudinary.js";
 import { generateInvoice } from "../utils/invoiceGenerator.js";
 import { sendMail } from "../utils/sendMail.js";
@@ -22,6 +24,38 @@ import { Category } from "../models/category.model.js";
 import { Parser } from "json2csv";
 import { notifyAdminsNewOrder } from "../utils/sendAdminOrderNotification.js";
 import { generateShippingLabel as genLabel } from "../utils/shippingLabelGenerator.js";
+
+/* ======================================================
+   HELPER: Recalculate cart prices before checkout
+   Returns an error message, or null if the cart is valid
+====================================================== */
+const repriceCart = async (cart) => {
+    for (const item of cart.items) {
+        const product = item.product;
+
+        if (!product || !product.isActive) {
+            return "A product in your cart is no longer available. Please remove it.";
+        }
+
+        const pricing =
+            isValidQuantity(item.quantity) &&
+            getLinePricing(product, item.quantity, item.variantSetSize);
+
+        if (!pricing) {
+            return `Please remove ${product.name} from your cart and add it again`;
+        }
+
+        item.price = pricing.price;
+        item.totalPrice = pricing.totalPrice;
+    }
+
+    const totals = calculateCartTotals(cart.items, cart.discount);
+    cart.subtotal = totals.subtotal;
+    cart.totalAmount = totals.totalAmount;
+
+    await cart.save();
+    return null;
+};
 
 const decrementStock = async (cartItems) => {
     for (const item of cartItems) {
@@ -111,18 +145,26 @@ export const createPaymentOrder = async (req, res) => {
     try {
         const {
             couponCode,
-            redeemPoints = 0,
             billingAddressId,
             shippingAddressId,
             scheduledDate,
             scheduledTime,
         } = req.body;
+        const redeemPoints = Number(req.body.redeemPoints || 0);
+        if (!Number.isFinite(redeemPoints)) {
+            return res.status(400).json({ message: "Invalid reward points" });
+        }
 
         const cart = await Cart.findOne({ user: req.user._id }).populate(
             "items.product"
         );
         if (!cart || cart.items.length === 0) {
             return res.status(400).json({ message: "Cart is empty" });
+        }
+
+        const cartError = await repriceCart(cart);
+        if (cartError) {
+            return res.status(400).json({ message: cartError });
         }
 
         const user = await User.findById(req.user._id);
@@ -344,12 +386,8 @@ export const createPaymentOrder = async (req, res) => {
 ====================================================== */
 export const verifyPaymentAndCreateOrder = async (req, res) => {
     try {
-        const {
-            razorpay_order_id,
-            razorpay_payment_id,
-            razorpay_signature,
-            redeemPoints = 0,
-        } = req.body;
+        const { razorpay_order_id, razorpay_payment_id, razorpay_signature } =
+            req.body;
 
         /* ── 1. Verify signature ── */
         const body = `${razorpay_order_id}|${razorpay_payment_id}`;
@@ -384,15 +422,24 @@ export const verifyPaymentAndCreateOrder = async (req, res) => {
             });
         }
 
-        /* ── 3. Re-validate stock now (cart may have changed since Step 1) ── */
-        const cart = await Cart.findOne({ user: req.user._id }).populate(
-            "items.product"
+        // Points come from the saved order, not from the browser
+        const redeemPoints = order.rewardRedemption?.redeemedPoints || 0;
+
+        /* ── 3. Re-validate stock for the items that were paid for ── */
+        // Use the saved order: the cart may have changed since Step 1
+        const paidItems = await Promise.all(
+            order.items.map(async (item) => ({
+                ...item.toObject(),
+                product: await Product.findById(item.product),
+            }))
         );
-        if (!cart || cart.items.length === 0) {
-            return res.status(400).json({ message: "Cart is empty" });
-        }
-        for (const item of cart.items) {
+        for (const item of paidItems) {
             const product = item.product;
+            if (!product) {
+                return res
+                    .status(400)
+                    .json({ message: `${item.name} is no longer available` });
+            }
             if (item.variantSetSize) {
                 const variant = product.variants.find(
                     (v) => v.setSize === item.variantSetSize
@@ -409,9 +456,8 @@ export const verifyPaymentAndCreateOrder = async (req, res) => {
             }
         }
 
-        const { fulfillmentType, shippedItems } = await splitItemsByFulfillment(
-            cart.items
-        );
+        const { fulfillmentType, shippedItems } =
+            await splitItemsByFulfillment(paidItems);
 
         /* ── 4. Finalize order ── */
         order.payment.razorpayPaymentId = razorpay_payment_id;
@@ -435,22 +481,24 @@ export const verifyPaymentAndCreateOrder = async (req, res) => {
                 { new: true }
             );
             if (!updatedUser) {
-                return res.status(400).json({
-                    message: "Insufficient reward points during processing",
+                // Payment is already taken, so finish the order and flag it
+                console.error(
+                    `REVIEW ORDER ${order.orderNumber}: discount given for ${redeemPoints} reward points, but the balance was too low`
+                );
+            } else {
+                await Reward.create({
+                    userId: req.user._id,
+                    orderId: order._id,
+                    type: "redeemed",
+                    points: redeemPoints,
+                    description: `Reward points redeemed on order ${order.orderNumber}`,
                 });
             }
-            await Reward.create({
-                userId: req.user._id,
-                orderId: order._id,
-                type: "redeemed",
-                points: redeemPoints,
-                description: `Reward points redeemed on order ${order.orderNumber}`,
-            });
         }
 
         /* ── Decrement stock (only now, on confirmed payment) ── */
         try {
-            await decrementStock(cart.items);
+            await decrementStock(paidItems);
         } catch (stockError) {
             console.error("Stock decrement failed:", stockError);
         }
@@ -1038,10 +1086,13 @@ export const createCODOrder = async (req, res) => {
             billingAddressId,
             shippingAddressId,
             couponCode,
-            redeemPoints = 0,
             scheduledDate,
             scheduledTime,
         } = req.body;
+        const redeemPoints = Number(req.body.redeemPoints || 0);
+        if (!Number.isFinite(redeemPoints)) {
+            return res.status(400).json({ message: "Invalid reward points" });
+        }
 
         /* ─────────────────────────────────────
            1. CHECK COD ENABLED
@@ -1067,6 +1118,11 @@ export const createCODOrder = async (req, res) => {
             return res.status(400).json({
                 message: "Cart is empty",
             });
+        }
+
+        const cartError = await repriceCart(cart);
+        if (cartError) {
+            return res.status(400).json({ message: cartError });
         }
 
         /* ── Fetch user reward balance ── */
@@ -1335,6 +1391,7 @@ export const createCODOrder = async (req, res) => {
 
             subtotal: cart.subtotal,
             discount: discountAmount,
+            shippingCharges,
             totalAmount: finalTotal,
 
             rewardRedemption: {

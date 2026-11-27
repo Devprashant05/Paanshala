@@ -1,5 +1,21 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { getLineTotal } from "@/lib/pricing";
+
+// basePrice = single pack/set price; price = average unit price after discount
+const priceLine = (item, quantity) => {
+  const totalPrice = getLineTotal(
+    item.basePrice,
+    quantity,
+    item.isWeightProduct,
+  );
+  return {
+    ...item,
+    quantity,
+    totalPrice,
+    price: Math.round(totalPrice / quantity),
+  };
+};
 
 export const useGuestCartStore = create(
   persist(
@@ -22,11 +38,16 @@ export const useGuestCartStore = create(
           set({
             items: items.map((i) =>
               i._key === existing._key
-                ? {
-                    ...i,
-                    quantity: i.quantity + (item.quantity || 1),
-                    totalPrice: i.price * (i.quantity + (item.quantity || 1)),
-                  }
+                ? priceLine(
+                    {
+                      ...i,
+                      basePrice: item.price,
+                      isWeightProduct: Boolean(
+                        item.isWeightProduct || i.isWeightProduct,
+                      ),
+                    },
+                    i.quantity + (item.quantity || 1),
+                  )
                 : i,
             ),
           });
@@ -34,12 +55,10 @@ export const useGuestCartStore = create(
           set({
             items: [
               ...items,
-              {
-                ...item,
-                _key: key,
-                quantity: item.quantity || 1,
-                totalPrice: item.price * (item.quantity || 1),
-              },
+              priceLine(
+                { ...item, basePrice: item.price, _key: key },
+                item.quantity || 1,
+              ),
             ],
           });
         }
@@ -54,7 +73,7 @@ export const useGuestCartStore = create(
           items: get().items.map((i) =>
             i.productId === productId &&
             (i.variantSetSize ?? "default") === (variantSetSize ?? "default")
-              ? { ...i, quantity, totalPrice: i.price * quantity }
+              ? priceLine(i, quantity)
               : i,
           ),
         });
@@ -79,6 +98,14 @@ export const useGuestCartStore = create(
     }),
     {
       name: "paanshala-guest-cart",
+      version: 1,
+      // Older carts: keep paan sets; remove other items, whose saved price may be wrong
+      migrate: (saved) => ({
+        ...saved,
+        items: (saved?.items || [])
+          .filter((i) => i.variantSetSize)
+          .map((i) => ({ ...i, basePrice: i.price })),
+      }),
       // Only persist items — never persist derived values
       partialize: (state) => ({ items: state.items }),
     },

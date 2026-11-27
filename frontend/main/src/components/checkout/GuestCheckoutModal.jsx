@@ -33,6 +33,7 @@ import { useCouponStore } from "@/stores/useCouponStore";
 import { usePageSettingsStore } from "@/stores/usePageSettingsStore";
 import { useScheduleStore } from "@/stores/useScheduleStore";
 import { useCategoryStore } from "@/stores/useCategoryStore";
+import { trackCheckout, trackPurchase } from "@/lib/metaPixel";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -196,6 +197,19 @@ export default function GuestCheckoutModal() {
   const codFee = paymentMethod === "COD" ? codCharge : 0;
   const total = baseTotal + codFee + shippingCharges;
 
+  /* ── Meta Pixel: InitiateCheckout, once per modal open ── */
+  const checkoutTracked = useRef(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      checkoutTracked.current = false;
+      return;
+    }
+    if (checkoutTracked.current || !items.length) return;
+    checkoutTracked.current = true;
+    trackCheckout(items, subtotal);
+  }, [isOpen, items]);
+
   if (!isOpen) return null;
 
   /* ── field setter ── */
@@ -293,6 +307,7 @@ export default function GuestCheckoutModal() {
               razorpay_signature: response.razorpay_signature,
             });
 
+            trackPurchase(orderData.order);
             orderCompleted.current = true;
             clearCart();
             clearCoupon();
@@ -348,6 +363,7 @@ export default function GuestCheckoutModal() {
         scheduledTime: scheduledTime || null,
         ...form,
       });
+      trackPurchase(orderData.order);
       orderCompleted.current = true;
       clearCart();
       clearCoupon();

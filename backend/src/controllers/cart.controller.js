@@ -2,6 +2,11 @@ import { Cart } from "../models/cart.model.js";
 import { Product } from "../models/product.model.js";
 import { Coupon } from "../models/coupon.model.js";
 import { calculateCartTotals } from "../utils/cartCalculator.js";
+import {
+    getLinePricing,
+    isValidQuantity,
+    findPaanVariant,
+} from "../utils/pricing.js";
 
 const getPopulatedCart = async (userId) => {
     return Cart.findOne({ user: userId })
@@ -37,42 +42,28 @@ export const getCart = async (req, res) => {
 // =============================
 export const addToCart = async (req, res) => {
     try {
-        const {
-            productId,
-            quantity = 1,
-            variantSetSize,
-            customPrice,
-        } = req.body;
+        // Any price sent by the browser is ignored
+        const { productId, variantSetSize } = req.body;
+        const quantity = Number(req.body.quantity ?? 1);
+
+        if (!isValidQuantity(quantity)) {
+            return res.status(400).json({ message: "Invalid quantity" });
+        }
 
         const product = await Product.findById(productId);
         if (!product || !product.isActive) {
             return res.status(404).json({ message: "Product not available" });
         }
 
-        let price, totalPrice;
-
-        // PAAN PRODUCT
+        let setSize; // stays undefined for non-paan products
         if (product.isPaan) {
-            const variant = product.variants.find(
-                (v) => Number(v.setSize) === Number(variantSetSize)
-            );
-
+            const variant = findPaanVariant(product, variantSetSize);
             if (!variant) {
                 return res.status(400).json({
                     message: "Invalid paan set selected",
                 });
             }
-
-            price = variant.discountedPrice;
-            totalPrice = price;
-        } else if (customPrice) {
-            // ✅ bundle pricing from frontend
-            price = Math.round(customPrice / quantity); // unit price
-            totalPrice = customPrice;
-        } else {
-            // fallback
-            price = product.discountedPrice;
-            totalPrice = price * quantity;
+            setSize = variant.setSize;
         }
 
         let cart = await Cart.findOne({ user: req.user._id });
@@ -84,34 +75,27 @@ export const addToCart = async (req, res) => {
             });
         }
 
-        // Check if item exists
-        const existingItem = cart.items.find((item) => {
-            if (product.category === "Paan") {
-                return (
-                    item.product.toString() === productId &&
-                    item.variantSetSize === variantSetSize
-                );
-            }
-            return item.product.toString() === productId;
-        });
+        // Each paan set size is a separate line
+        const existingItem = cart.items.find(
+            (item) =>
+                item.product.toString() === String(product._id) &&
+                (!product.isPaan ||
+                    Number(item.variantSetSize) === Number(setSize))
+        );
+
+        const newQuantity = (existingItem?.quantity || 0) + quantity;
+        const pricing = getLinePricing(product, newQuantity, setSize);
 
         if (existingItem) {
-            if (product.category !== "Paan") {
-                if (customPrice) {
-                    existingItem.quantity += quantity;
-                    existingItem.totalPrice += customPrice;
-                } else {
-                    existingItem.quantity += quantity;
-                    existingItem.totalPrice = existingItem.quantity * price;
-                }
-            }
+            existingItem.quantity = newQuantity;
+            existingItem.price = pricing.price;
+            existingItem.totalPrice = pricing.totalPrice;
         } else {
             cart.items.push({
-                product: productId,
-                variantSetSize,
-                quantity: product.category === "Paan" ? 1 : quantity,
-                price,
-                totalPrice,
+                product: product._id,
+                variantSetSize: setSize,
+                quantity: newQuantity,
+                ...pricing,
             });
         }
 
@@ -140,29 +124,53 @@ export const addToCart = async (req, res) => {
 // UPDATE CART ITEM
 // =============================
 export const updateCartItem = async (req, res) => {
-    const { productId, quantity } = req.body;
+    try {
+        const { productId, variantSetSize } = req.body;
+        const quantity = Number(req.body.quantity);
 
-    const cart = await Cart.findOne({ user: req.user._id });
-    if (!cart) return res.status(404).json({ message: "Cart not found" });
+        if (!isValidQuantity(quantity)) {
+            return res.status(400).json({ message: "Invalid quantity" });
+        }
 
-    const item = cart.items.find((i) => i.product.toString() === productId);
+        const cart = await Cart.findOne({ user: req.user._id });
+        if (!cart) return res.status(404).json({ message: "Cart not found" });
 
-    if (!item) {
-        return res.status(404).json({ message: "Item not found" });
+        const item = cart.items.find(
+            (i) =>
+                i.product.toString() === productId &&
+                (!variantSetSize ||
+                    Number(i.variantSetSize) === Number(variantSetSize))
+        );
+
+        if (!item) {
+            return res.status(404).json({ message: "Item not found" });
+        }
+
+        const product = await Product.findById(productId);
+        const pricing =
+            product && getLinePricing(product, quantity, item.variantSetSize);
+
+        if (!pricing) {
+            return res.status(400).json({ message: "Product not available" });
+        }
+
+        item.quantity = quantity;
+        item.price = pricing.price;
+        item.totalPrice = pricing.totalPrice;
+
+        const totals = calculateCartTotals(cart.items, cart.discount);
+        cart.subtotal = totals.subtotal;
+        cart.totalAmount = totals.totalAmount;
+
+        await cart.save();
+
+        const populatedCart = await getPopulatedCart(req.user._id);
+
+        res.status(200).json({ success: true, cart: populatedCart });
+    } catch (error) {
+        console.error("updateCartItem", error);
+        res.status(500).json({ message: "Error while updating cart" });
     }
-
-    item.quantity = quantity;
-    item.totalPrice = item.price * quantity;
-
-    const totals = calculateCartTotals(cart.items, cart.discount);
-    cart.subtotal = totals.subtotal;
-    cart.totalAmount = totals.totalAmount;
-
-    await cart.save();
-
-    const populatedCart = await getPopulatedCart(req.user._id);
-
-    res.status(200).json({ success: true, cart: populatedCart });
 };
 
 import { CouponUsage } from "../models/couponUsage.model.js";
@@ -287,49 +295,48 @@ export const clearCart = async (req, res) => {
     });
 };
 
-
 // =============================
 // ADMIN: GET ALL USERS WITH CART DETAILS
 // =============================
 export const getUsersWithCartDetails = async (req, res) => {
-  try {
-    const carts = await Cart.find({
-      "items.0": { $exists: true }, // only carts with items
-    })
-      .populate("user", "full_name email profile_image")
-      .populate({
-        path: "items.product",
-        select: "name price discountedPrice images category",
-      });
+    try {
+        const carts = await Cart.find({
+            "items.0": { $exists: true }, // only carts with items
+        })
+            .populate("user", "full_name email profile_image")
+            .populate({
+                path: "items.product",
+                select: "name price discountedPrice images category",
+            });
 
-    // Format response (clean structure)
-    const result = carts.map((cart) => ({
-      user: cart.user,
-      cartSummary: {
-        totalItems: cart.items.length,
-        subtotal: cart.subtotal,
-        totalAmount: cart.totalAmount,
-      },
-      products: cart.items.map((item) => ({
-        productId: item.product?._id,
-        name: item.product?.name,
-        image: item.product?.images?.[0],
-        price: item.price,
-        quantity: item.quantity,
-        variantSetSize: item.variantSetSize || null,
-        totalPrice: item.totalPrice,
-      })),
-    }));
+        // Format response (clean structure)
+        const result = carts.map((cart) => ({
+            user: cart.user,
+            cartSummary: {
+                totalItems: cart.items.length,
+                subtotal: cart.subtotal,
+                totalAmount: cart.totalAmount,
+            },
+            products: cart.items.map((item) => ({
+                productId: item.product?._id,
+                name: item.product?.name,
+                image: item.product?.images?.[0],
+                price: item.price,
+                quantity: item.quantity,
+                variantSetSize: item.variantSetSize || null,
+                totalPrice: item.totalPrice,
+            })),
+        }));
 
-    res.status(200).json({
-      success: true,
-      count: result.length,
-      data: result,
-    });
-  } catch (error) {
-    console.error("getUsersWithCartDetails", error);
-    res.status(500).json({
-      message: "Error fetching users with cart details",
-    });
-  }
+        res.status(200).json({
+            success: true,
+            count: result.length,
+            data: result,
+        });
+    } catch (error) {
+        console.error("getUsersWithCartDetails", error);
+        res.status(500).json({
+            message: "Error fetching users with cart details",
+        });
+    }
 };

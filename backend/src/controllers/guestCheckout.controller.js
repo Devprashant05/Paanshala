@@ -5,6 +5,7 @@ import { Order } from "../models/order.model.js";
 import { User } from "../models/user.model.js";
 import { Address } from "../models/address.model.js";
 import { Product } from "../models/product.model.js";
+import { getLinePricing, isValidQuantity } from "../utils/pricing.js";
 import { Coupon } from "../models/coupon.model.js";
 import { CouponUsage } from "../models/couponUsage.model.js";
 import { generateInvoice } from "../utils/invoiceGenerator.js";
@@ -140,25 +141,35 @@ export const guestCreatePaymentOrder = async (req, res) => {
         const orderItems = [];
         for (const item of items) {
             const product = await Product.findById(item.productId);
-            if (!product) continue;
-            let unitPrice = 0;
-            if (item.variantSetSize) {
-                const variant = product.variants?.find(
-                    (v) => v.setSize === item.variantSetSize
-                );
-                unitPrice = variant?.discountedPrice || 0;
-            } else {
-                unitPrice = product.discountedPrice || 0;
+            if (!product || !product.isActive) {
+                return res.status(400).json({
+                    message:
+                        "A product in your cart is no longer available. Please remove it.",
+                });
             }
-            const itemTotal = unitPrice * item.quantity;
+
+            const quantity = Number(item.quantity);
+            const pricing =
+                isValidQuantity(quantity) &&
+                getLinePricing(product, quantity, item.variantSetSize);
+
+            if (!pricing) {
+                return res.status(400).json({
+                    message: `Please remove ${product.name} from your cart and add it again`,
+                });
+            }
+
+            const { price, totalPrice: itemTotal } = pricing;
             subtotal += itemTotal;
             orderItems.push({
                 product: product._id,
                 name: product.name,
                 image: product.images?.[0],
-                variantSetSize: item.variantSetSize || null,
-                quantity: item.quantity,
-                price: unitPrice,
+                variantSetSize: product.isPaan
+                    ? Number(item.variantSetSize)
+                    : null,
+                quantity,
+                price,
                 totalPrice: itemTotal,
             });
         }
@@ -475,9 +486,7 @@ export const guestVerifyAndCreateOrder = async (req, res) => {
         try {
             await sendMail(
                 order.shippingAddress.email,
-                isNewUserEmail(user) // see note below — or just use a static subject
-                    ? "Welcome to Paanshala + Order Confirmed 🎉"
-                    : "Order Confirmed – Paanshala",
+                "Order Confirmed – Paanshala",
                 baseEmailTemplate({
                     title: "Order Confirmed! 🎉",
                     subtitle: `Order #${order.orderNumber}`,
@@ -642,28 +651,36 @@ export const guestCreateCODOrder = async (req, res) => {
 
         for (const item of items) {
             const product = await Product.findById(item.productId);
-            if (!product) continue;
-
-            let unitPrice = 0;
-            if (item.variantSetSize) {
-                const variant = product.variants?.find(
-                    (v) => v.setSize === item.variantSetSize
-                );
-                unitPrice = variant?.discountedPrice || 0;
-            } else {
-                unitPrice = product.discountedPrice || 0;
+            if (!product || !product.isActive) {
+                return res.status(400).json({
+                    message:
+                        "A product in your cart is no longer available. Please remove it.",
+                });
             }
 
-            const itemTotal = unitPrice * item.quantity;
+            const quantity = Number(item.quantity);
+            const pricing =
+                isValidQuantity(quantity) &&
+                getLinePricing(product, quantity, item.variantSetSize);
+
+            if (!pricing) {
+                return res.status(400).json({
+                    message: `Please remove ${product.name} from your cart and add it again`,
+                });
+            }
+
+            const { price, totalPrice: itemTotal } = pricing;
             subtotal += itemTotal;
 
             orderItems.push({
                 product: product._id,
                 name: product.name,
                 image: product.images?.[0],
-                variantSetSize: item.variantSetSize || null,
-                quantity: item.quantity,
-                price: unitPrice,
+                variantSetSize: product.isPaan
+                    ? Number(item.variantSetSize)
+                    : null,
+                quantity,
+                price,
                 totalPrice: itemTotal,
             });
         }
