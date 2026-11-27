@@ -11,6 +11,7 @@ import GuestCheckoutModal from "@/components/checkout/GuestCheckoutModal";
 import { GoogleAnalytics, GoogleTagManager } from "@next/third-parties/google";
 import { organizationSchema } from "@/lib/schema/organization";
 import AppLoader from "@/components/AppLoader";
+import MetaPixel from "@/components/analytics/MetaPixel";
 
 const montserrat = Montserrat({
   variable: "--font-montserrat",
@@ -162,6 +163,7 @@ export default function RootLayout({ children }) {
         suppressHydrationWarning
       >
         <GoogleTagManager gtmId="GTM-WDW8WC3Z" />
+        <MetaPixel />
         <Navbar />
         {/* <NewNavbar /> */}
 
