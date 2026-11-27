@@ -16,6 +16,7 @@ import ProductImageViewer from "@/components/product/ProductImageViewer";
 import { useScheduleStore } from "@/stores/useScheduleStore";
 import { useCategoryStore } from "@/stores/useCategoryStore";
 import ThaalBookingModal from "@/components/ThaalBookingModal";
+import { trackProductEvent } from "@/lib/metaPixel";
 
 import {
   ChevronRight,
@@ -180,6 +181,43 @@ export default function ProductDetailPage() {
     return () => clearInterval(interval);
   }, [promoBanners.length]);
 
+  /* ── Meta Pixel: ViewContent ── */
+  const lastViewed = useRef(null);
+
+  useEffect(() => {
+    // Skip while loading, or if the store still has the previous product
+    if (loading || !currentProduct?._id || currentProduct.slug !== params.slug)
+      return;
+
+    const hasDbVariants = currentProduct.variants?.length > 0;
+
+    // Wait until the selected variant belongs to this product
+    if (hasDbVariants && !currentProduct.variants.includes(selectedVariant))
+      return;
+
+    const variant = hasDbVariants ? selectedVariant : null;
+    const key = `${currentProduct._id}-${variant?.setSize ?? ""}`;
+    if (lastViewed.current === key) return;
+    lastViewed.current = key;
+
+    const itemPrice =
+      variant?.discountedPrice ?? currentProduct.discountedPrice;
+
+    trackProductEvent(
+      "ViewContent",
+      [
+        {
+          productId: currentProduct._id,
+          isPaan: currentProduct.isPaan,
+          setSize: variant?.setSize,
+          quantity: 1,
+          price: itemPrice,
+        },
+      ],
+      itemPrice,
+    );
+  }, [loading, currentProduct, selectedVariant, params.slug]);
+
   const handleWishlistToggle = async () => {
     if (!isAuthenticated) {
       toast.error("Please login to manage your wishlist");
@@ -341,6 +379,25 @@ export default function ProductDetailPage() {
     ? selectedWeightOption.multiplier
     : quantity;
 
+  const trackAddToCart = (qty) => {
+    // A weight option's price is already the total for the whole bundle
+    const value = selectedWeightOption ? effectivePrice : effectivePrice * qty;
+
+    trackProductEvent(
+      "AddToCart",
+      [
+        {
+          productId: currentProduct._id,
+          isPaan: currentProduct.isPaan,
+          setSize: selectedVariant?.setSize,
+          quantity: qty,
+          price: value / qty,
+        },
+      ],
+      value,
+    );
+  };
+
   const handleAddToCart = async () => {
     if (isOutOfStock) return;
 
@@ -363,7 +420,10 @@ export default function ProductDetailPage() {
         customPrice: effectivePrice,
       });
       setIsAdding(false);
-      if (success) setQuantity(1);
+      if (success) {
+        trackAddToCart(qty);
+        setQuantity(1);
+      }
       openCart();
     } else {
       addGuestItem({
@@ -379,6 +439,7 @@ export default function ProductDetailPage() {
           selectedVariant?.setSize ?? selectedVariant?.size ?? null,
         quantity: qty,
       });
+      trackAddToCart(qty);
       toast.success(`${currentProduct.name} added to cart!`);
       setQuantity(1);
       openCart();
@@ -398,13 +459,14 @@ export default function ProductDetailPage() {
     const qty = weightOptions.length > 0 ? effectiveQty : quantity;
     setIsBuyingNow(true);
     if (isAuthenticated) {
-      await addToCart({
+      const success = await addToCart({
         productId: currentProduct._id,
         quantity: qty,
         variantSetSize:
           selectedVariant?.setSize ?? selectedVariant?.size ?? undefined,
         customPrice: effectivePrice,
       });
+      if (success) trackAddToCart(qty);
       openCheckout();
     } else {
       addGuestItem({
@@ -420,6 +482,7 @@ export default function ProductDetailPage() {
           selectedVariant?.setSize ?? selectedVariant?.size ?? null,
         quantity: qty,
       });
+      trackAddToCart(qty);
       openGuestCheckout();
     }
     setIsBuyingNow(false);
@@ -447,7 +510,10 @@ export default function ProductDetailPage() {
           customPrice: effectivePrice,
         });
         setIsAdding(false);
-        if (success) setQuantity(1);
+        if (success) {
+          trackAddToCart(qty);
+          setQuantity(1);
+        }
         openCart();
       } else {
         addGuestItem({
@@ -463,6 +529,7 @@ export default function ProductDetailPage() {
             selectedVariant?.setSize ?? selectedVariant?.size ?? null,
           quantity: qty,
         });
+        trackAddToCart(qty);
         toast.success(`${currentProduct.name} added to cart!`);
         setQuantity(1);
         openCart();
@@ -470,13 +537,14 @@ export default function ProductDetailPage() {
     } else if (action === "buynow") {
       setIsBuyingNow(true);
       if (isAuthenticated) {
-        await addToCart({
+        const success = await addToCart({
           productId: currentProduct._id,
           quantity: qty,
           variantSetSize:
             selectedVariant?.setSize ?? selectedVariant?.size ?? undefined,
           customPrice: effectivePrice,
         });
+        if (success) trackAddToCart(qty);
         openCheckout();
       } else {
         addGuestItem({
@@ -492,6 +560,7 @@ export default function ProductDetailPage() {
             selectedVariant?.setSize ?? selectedVariant?.size ?? null,
           quantity: qty,
         });
+        trackAddToCart(qty);
         openGuestCheckout();
       }
       setIsBuyingNow(false);
@@ -1393,10 +1462,29 @@ function RelatedProductCard({ product, index }) {
       window.location.href = `/shop/${product.slug}`;
       return;
     }
+
+    const trackRelatedAddToCart = () =>
+      trackProductEvent(
+        "AddToCart",
+        [
+          {
+            productId: product._id,
+            isPaan,
+            quantity: 1,
+            price: displayPrice,
+          },
+        ],
+        displayPrice,
+      );
+
     if (isAuthenticated) {
       setIsAdding(true);
-      await addToCart({ productId: product._id, quantity: 1 });
+      const success = await addToCart({
+        productId: product._id,
+        quantity: 1,
+      });
       setIsAdding(false);
+      if (success) trackRelatedAddToCart();
     } else {
       addGuestItem({
         productId: product._id,
@@ -1410,6 +1498,7 @@ function RelatedProductCard({ product, index }) {
         variantSetSize: null,
         quantity: 1,
       });
+      trackRelatedAddToCart();
       toast.success(`${product.name} added to cart!`);
     }
   };
