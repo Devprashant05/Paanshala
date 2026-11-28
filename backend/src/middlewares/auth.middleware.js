@@ -30,6 +30,21 @@ export const authMiddleware = async (req, res, next) => {
     }
 };
 
+// Sets req.user when logged in, but doesn't block visitors
+export const optionalAuth = async (req, res, next) => {
+    try {
+        const token = req.cookies?.token;
+        if (token) {
+            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            const user = await User.findById(decoded.id).select("-password");
+            if (user) req.user = user;
+        }
+    } catch {
+        // An invalid or expired login is treated as logged out
+    }
+    next();
+};
+
 export const adminMiddleware = (req, res, next) => {
     if (req.user.role !== "admin") {
         return res.status(403).json({

@@ -29,7 +29,7 @@ import testRoutes from "./routes/test.route.js";
 import announcementRoutes from "./routes/announcement.route.js";
 import horecaPageRoutes from "./routes/horecaPage.route.js";
 import healthRoutes from "./routes/health.route.js";
-
+import { handleRazorpayWebhook } from "./controllers/razorpay.webhook.controller.js";
 
 /* =========================
    ENV VALIDATION — fail fast at boot instead of failing
@@ -96,6 +96,16 @@ app.use(
         },
         credentials: true,
     })
+);
+
+/* =========================
+   RAZORPAY WEBHOOK — must stay ABOVE express.json():
+   the signature is checked against the raw request body
+========================= */
+app.post(
+    "/api/webhooks/razorpay",
+    express.raw({ type: "application/json", limit: "1mb" }),
+    handleRazorpayWebhook
 );
 
 app.use(express.json({ limit: "50mb" }));

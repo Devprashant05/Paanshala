@@ -13,7 +13,10 @@ import {
     generateShippingLabel,
 } from "../controllers/order.controller.js";
 
-import { authMiddleware } from "../middlewares/auth.middleware.js";
+import {
+    authMiddleware,
+    optionalAuth,
+} from "../middlewares/auth.middleware.js";
 import { adminMiddleware } from "../middlewares/admin.middleware.js";
 import { upload } from "../middlewares/multer.middleware.js";
 import {
@@ -89,6 +92,6 @@ router.get(
 /* =========================
    WILDCARD — must be last
 ========================= */
-router.get("/:orderId", getOrderDetails);
+router.get("/:orderId", optionalAuth, getOrderDetails);
 
 export default router;

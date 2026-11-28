@@ -7,7 +7,13 @@ import { Address } from "../models/address.model.js";
 import { Cart } from "../models/cart.model.js";
 import { Product } from "../models/product.model.js";
 import { getLinePricing, isValidQuantity } from "../utils/pricing.js";
+import {
+    claimPaidOrder,
+    fulfillPaidOrder,
+} from "../services/orderConfirmation.service.js";
 import { calculateCartTotals } from "../utils/cartCalculator.js";
+import { hasOrderAccess } from "../utils/orderAccessToken.js";
+import mongoose from "mongoose";
 import { uploadPdfToCloudinary } from "../utils/cloudinary.js";
 import { generateInvoice } from "../utils/invoiceGenerator.js";
 import { sendMail } from "../utils/sendMail.js";
@@ -422,188 +428,34 @@ export const verifyPaymentAndCreateOrder = async (req, res) => {
             });
         }
 
-        // Points come from the saved order, not from the browser
-        const redeemPoints = order.rewardRedemption?.redeemedPoints || 0;
+        /* ── 3. Mark paid. Only one of browser/webhook can win ── */
+        const paid = await claimPaidOrder(order._id, {
+            paymentId: razorpay_payment_id,
+            signature: razorpay_signature,
+        });
 
-        /* ── 3. Re-validate stock for the items that were paid for ── */
-        // Use the saved order: the cart may have changed since Step 1
-        const paidItems = await Promise.all(
-            order.items.map(async (item) => ({
-                ...item.toObject(),
-                product: await Product.findById(item.product),
-            }))
-        );
-        for (const item of paidItems) {
-            const product = item.product;
-            if (!product) {
-                return res
-                    .status(400)
-                    .json({ message: `${item.name} is no longer available` });
-            }
-            if (item.variantSetSize) {
-                const variant = product.variants.find(
-                    (v) => v.setSize === item.variantSetSize
-                );
-                if (!variant || variant.stock < item.quantity) {
-                    return res
-                        .status(400)
-                        .json({ message: `${product.name} is out of stock` });
-                }
-            } else if (product.stock < item.quantity) {
-                return res
-                    .status(400)
-                    .json({ message: `${product.name} is out of stock` });
-            }
-        }
-
-        const { fulfillmentType, shippedItems } =
-            await splitItemsByFulfillment(paidItems);
-
-        /* ── 4. Finalize order ── */
-        order.payment.razorpayPaymentId = razorpay_payment_id;
-        order.payment.razorpaySignature = razorpay_signature;
-        order.payment.status = "PAID";
-        order.status = "PAID";
-        await order.save();
-
-        console.log("✓ Order finalized:", order._id);
-
-        /* ── Deduct reward points ── */
-        if (redeemPoints > 0) {
-            const updatedUser = await User.findOneAndUpdate(
-                { _id: req.user._id, rewardPoints: { $gte: redeemPoints } },
-                {
-                    $inc: {
-                        rewardPoints: -redeemPoints,
-                        totalRewardRedeemed: redeemPoints,
-                    },
-                },
-                { new: true }
-            );
-            if (!updatedUser) {
-                // Payment is already taken, so finish the order and flag it
-                console.error(
-                    `REVIEW ORDER ${order.orderNumber}: discount given for ${redeemPoints} reward points, but the balance was too low`
-                );
-            } else {
-                await Reward.create({
-                    userId: req.user._id,
-                    orderId: order._id,
-                    type: "redeemed",
-                    points: redeemPoints,
-                    description: `Reward points redeemed on order ${order.orderNumber}`,
+        if (!paid) {
+            const latest = await Order.findById(order._id);
+            if (latest?.payment?.status !== "PAID") {
+                return res.status(409).json({
+                    message:
+                        "We couldn't confirm this order. Please contact us with your payment ID.",
                 });
             }
-        }
-
-        /* ── Decrement stock (only now, on confirmed payment) ── */
-        try {
-            await decrementStock(paidItems);
-        } catch (stockError) {
-            console.error("Stock decrement failed:", stockError);
-        }
-
-        /* ── Coupon usage ── */
-        if (order.coupon?.couponId) {
-            await CouponUsage.findOneAndUpdate(
-                { couponId: order.coupon.couponId, userId: req.user._id },
-                { $inc: { usedCount: 1 } },
-                { upsert: true, new: true, setDefaultsOnInsert: true }
-            );
-            await Coupon.findByIdAndUpdate(order.coupon.couponId, {
-                $inc: { usedCount: 1 },
+            return res.status(200).json({
+                success: true,
+                message: "Order already confirmed",
+                order: latest,
             });
         }
 
-        /* ── Invoice + Shiprocket ── */
-        let invoicePath = null;
-        try {
-            invoicePath = await generateInvoice(order);
-            const uploadResult = await uploadPdfToCloudinary(
-                invoicePath,
-                order.orderNumber
-            );
-            order.invoiceUrl = uploadResult.secure_url;
-            await order.save();
-
-            if (fulfillmentType !== "LOCAL") {
-                try {
-                    const shiprocketOrder =
-                        fulfillmentType === "MIXED"
-                            ? {
-                                  ...order.toObject(),
-                                  items: shippedItems.map((item) => ({
-                                      name: item.product?.name || item.name,
-                                      product:
-                                          item.product?._id || item.product,
-                                      variantSetSize: item.variantSetSize,
-                                      quantity: item.quantity,
-                                      price: item.price,
-                                      totalPrice: item.totalPrice,
-                                  })),
-                              }
-                            : order;
-
-                    const shiprocketResponse =
-                        await createShiprocketOrder(shiprocketOrder);
-                    order.shiprocket = {
-                        orderId: shiprocketResponse.order_id,
-                        shipmentId: shiprocketResponse.shipment_id,
-                        status: "NEW",
-                        raw: shiprocketResponse,
-                    };
-                    await order.save();
-                } catch (shiprocketError) {
-                    console.error("Shiprocket Error:", shiprocketError.message);
-                }
-            }
-        } catch (invoiceError) {
-            console.error("Invoice generation/upload failed:", invoiceError);
-        }
-
-        /* ── Clear cart ── */
-        await Cart.findOneAndDelete({ user: req.user._id });
-
-        /* ── Email ── */
-        try {
-            await sendMail(
-                req.user.email,
-                "Order Confirmed – Paanshala",
-                baseEmailTemplate({
-                    title: "Order Confirmed! 🎉",
-                    subtitle: `Order #${order.orderNumber}`,
-                    body: `
-                        <p style="font-size:16px;color:#333;">Thank you for your order! Your purchase has been confirmed.</p>
-                        <div style="background:#f0f0f0;padding:20px;border-radius:8px;margin:20px 0;">
-                            <p style="margin:5px 0;"><strong>Order Total:</strong> ₹${order.totalAmount}</p>
-                            ${order.coupon ? `<p style="margin:5px 0;"><strong>Coupon Applied:</strong> ${order.coupon.code} (–₹${order.coupon.discountAmount})</p>` : ""}
-                            <p style="margin:5px 0;"><strong>Payment Status:</strong> ${order.payment.status}</p>
-                            <p style="margin:5px 0;"><strong>Order Status:</strong> ${order.status}</p>
-                        </div>
-                        <p style="font-size:14px;color:#666;">We'll send you another email when your order ships.</p>
-                    `,
-                }),
-                invoicePath
-                    ? [
-                          {
-                              filename: `invoice-${order.orderNumber}.pdf`,
-                              path: invoicePath,
-                          },
-                      ]
-                    : []
-            );
-            await notifyAdminsNewOrder(order);
-        } catch (emailError) {
-            console.error("Email sending failed:", emailError);
-        }
-
-        if (invoicePath && fs.existsSync(invoicePath))
-            fs.unlinkSync(invoicePath);
+        /* ── 4. Stock, rewards, coupon, invoice, Shiprocket, emails ── */
+        await fulfillPaidOrder(paid, { emailTo: req.user.email });
 
         res.status(201).json({
             success: true,
             message: "Order placed successfully",
-            order,
+            order: paid,
         });
     } catch (error) {
         console.error("verifyPaymentAndCreateOrder", error);
@@ -674,9 +526,62 @@ export const getMyOrders = async (req, res) => {
 /* ======================================================
    (USER) GET ORDER DETAILS
 ====================================================== */
+// Only the order fields that customer pages need
+const toCustomerOrder = (order) => {
+    const data = order.toObject();
+    const fields = [
+        "_id",
+        "orderNumber",
+        "items",
+        "shippingAddress",
+        "billingAddress",
+        "coupon",
+        "subtotal",
+        "discount",
+        "shippingCharges",
+        "codCharges",
+        "totalAmount",
+        "rewardRedemption",
+        "paymentMethod",
+        "fulfillmentType",
+        "scheduledDate",
+        "scheduledTime",
+        "localStatus",
+        "status",
+        "invoiceUrl",
+        "createdAt",
+        "updatedAt",
+    ];
+    const safe = Object.fromEntries(fields.map((f) => [f, data[f]]));
+
+    if (safe.coupon) {
+        safe.coupon = {
+            code: safe.coupon.code,
+            discountAmount: safe.coupon.discountAmount,
+        };
+    }
+
+    safe.payment = {
+        status: data.payment?.status,
+        razorpayPaymentId: data.payment?.razorpayPaymentId,
+    };
+    safe.shiprocket = {
+        courierName: data.shiprocket?.courierName,
+        trackingNumber: data.shiprocket?.trackingNumber,
+        trackingUrl: data.shiprocket?.trackingUrl,
+    };
+
+    return safe;
+};
+
 export const getOrderDetails = async (req, res) => {
     try {
         const { orderId } = req.params;
+
+        const notFound = () =>
+            res.status(404).json({ message: "Order not found" });
+
+        if (!mongoose.isValidObjectId(orderId)) return notFound();
 
         const order = await Order.findOne({
             _id: orderId,
@@ -687,6 +592,18 @@ export const getOrderDetails = async (req, res) => {
                 message: "Order not found",
             });
         }
+
+        // =====================================
+        // ACCESS CHECK
+        // =====================================
+
+        const isAdmin = req.user?.role === "admin";
+        const isOwner =
+            Boolean(req.user) && String(order.user) === String(req.user._id);
+        const hasKey = hasOrderAccess(req.get("x-order-access"), order._id);
+
+        // Same response as a missing order
+        if (!isAdmin && !isOwner && !hasKey) return notFound();
 
         // =====================================
         // CALCULATE EARNED REWARD POINTS
@@ -712,7 +629,7 @@ export const getOrderDetails = async (req, res) => {
 
             redeemedRewardPoints: order.rewardRedemption?.redeemedPoints || 0,
 
-            order,
+            order: isAdmin ? order : toCustomerOrder(order),
         });
     } catch (error) {
         console.error("getOrderDetails", error);

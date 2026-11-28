@@ -6,6 +6,11 @@ import { User } from "../models/user.model.js";
 import { Address } from "../models/address.model.js";
 import { Product } from "../models/product.model.js";
 import { getLinePricing, isValidQuantity } from "../utils/pricing.js";
+import { createOrderAccessToken } from "../utils/orderAccessToken.js";
+import {
+    claimPaidOrder,
+    fulfillPaidOrder,
+} from "../services/orderConfirmation.service.js";
 import { Coupon } from "../models/coupon.model.js";
 import { CouponUsage } from "../models/couponUsage.model.js";
 import { generateInvoice } from "../utils/invoiceGenerator.js";
@@ -361,167 +366,43 @@ export const guestVerifyAndCreateOrder = async (req, res) => {
                 success: true,
                 message: "Order already confirmed",
                 order,
+                accessToken: createOrderAccessToken(order._id),
             });
         }
 
         const user = await User.findById(order.user);
         if (!user) return res.status(404).json({ message: "User not found" });
 
-        /* ── 3. Re-validate stock (using saved order items) ── */
-        for (const item of order.items) {
-            const product = await Product.findById(item.product);
-            if (!product) continue;
-            if (item.variantSetSize) {
-                const variant = product.variants?.find(
-                    (v) => v.setSize === item.variantSetSize
-                );
-                if (!variant || variant.stock < item.quantity) {
-                    return res
-                        .status(400)
-                        .json({ message: `${product.name} is out of stock` });
-                }
-            } else if (product.stock < item.quantity) {
-                return res
-                    .status(400)
-                    .json({ message: `${product.name} is out of stock` });
+        /* ── 3. Mark paid. Only one of browser/webhook can win ── */
+        const paid = await claimPaidOrder(order._id, {
+            paymentId: razorpay_payment_id,
+            signature: razorpay_signature,
+        });
+
+        if (!paid) {
+            const latest = await Order.findById(order._id);
+            if (latest?.payment?.status !== "PAID") {
+                return res.status(409).json({
+                    message:
+                        "We couldn't confirm this order. Please contact us with your payment ID.",
+                });
             }
-        }
-
-        /* ── 4. Finalize ── */
-        order.payment.razorpayPaymentId = razorpay_payment_id;
-        order.payment.razorpaySignature = razorpay_signature;
-        order.payment.status = "PAID";
-        order.status = "PAID";
-        await order.save();
-
-        console.log("✓ Guest order finalized:", order._id);
-
-        /* ── Decrement stock (only now) ── */
-        try {
-            for (const item of order.items) {
-                if (item.variantSetSize) {
-                    await Product.updateOne(
-                        {
-                            _id: item.product,
-                            "variants.setSize": item.variantSetSize,
-                        },
-                        { $inc: { "variants.$.stock": -item.quantity } }
-                    );
-                } else {
-                    await Product.updateOne(
-                        { _id: item.product },
-                        { $inc: { stock: -item.quantity } }
-                    );
-                }
-            }
-            console.log("✓ Stock decremented");
-        } catch (e) {
-            console.error("Stock decrement failed:", e);
-        }
-
-        /* ── Coupon usage ── */
-        if (order.coupon?.couponId) {
-            await CouponUsage.findOneAndUpdate(
-                { couponId: order.coupon.couponId, userId: user._id },
-                { $inc: { usedCount: 1 } },
-                { upsert: true, new: true, setDefaultsOnInsert: true }
-            );
-            await Coupon.findByIdAndUpdate(order.coupon.couponId, {
-                $inc: { usedCount: 1 },
+            return res.status(200).json({
+                success: true,
+                message: "Order already confirmed",
+                order: latest,
+                accessToken: createOrderAccessToken(latest._id),
             });
         }
 
-        /* ── Invoice ── */
-        let invoicePath = null;
-        try {
-            invoicePath = await generateInvoice(order);
-            const upload = await uploadPdfToCloudinary(
-                invoicePath,
-                order.orderNumber
-            );
-            order.invoiceUrl = upload.secure_url;
-            await order.save();
-            console.log("✓ Invoice uploaded");
-        } catch (e) {
-            console.error("Invoice failed:", e);
-        }
-
-        /* ── Shiprocket ── */
-        const { shippedItems, fulfillmentType } =
-            await splitGuestItemsByFulfillment(order.items);
-        if (fulfillmentType !== "LOCAL") {
-            try {
-                const shiprocketOrder =
-                    fulfillmentType === "MIXED"
-                        ? {
-                              ...order.toObject(),
-                              items: shippedItems.map((item) => ({
-                                  name: item.name,
-                                  product: item.product,
-                                  variantSetSize: item.variantSetSize,
-                                  quantity: item.quantity,
-                                  price: item.price,
-                                  totalPrice: item.totalPrice,
-                              })),
-                          }
-                        : order;
-                const shiprocketResponse =
-                    await createShiprocketOrder(shiprocketOrder);
-                order.shiprocket = {
-                    orderId: shiprocketResponse.order_id,
-                    shipmentId: shiprocketResponse.shipment_id,
-                    status: "NEW",
-                    raw: shiprocketResponse,
-                };
-                await order.save();
-                console.log("✓ Guest Shiprocket created");
-            } catch (shiprocketError) {
-                console.error("Shiprocket Error:", shiprocketError.message);
-            }
-        } else {
-            console.log("⏭ Skipping Shiprocket — LOCAL fulfillment order");
-        }
-
-        /* ── Email ── */
-        try {
-            await sendMail(
-                order.shippingAddress.email,
-                "Order Confirmed – Paanshala",
-                baseEmailTemplate({
-                    title: "Order Confirmed! 🎉",
-                    subtitle: `Order #${order.orderNumber}`,
-                    body: `
-                        <p style="font-size:16px;color:#333;">Your order has been confirmed.</p>
-                        <div style="background:#f0f0f0;padding:20px;border-radius:8px;margin:20px 0;">
-                            <p style="margin:5px 0;"><strong>Order Total:</strong> ₹${order.totalAmount}</p>
-                            ${order.coupon ? `<p style="margin:5px 0;"><strong>Coupon:</strong> ${order.coupon.code} (–₹${order.coupon.discountAmount})</p>` : ""}
-                            <p style="margin:5px 0;"><strong>Payment Status:</strong> ${order.payment.status}</p>
-                            <p style="margin:5px 0;"><strong>Status:</strong> ${order.status}</p>
-                        </div>
-                    `,
-                }),
-                invoicePath
-                    ? [
-                          {
-                              filename: `invoice-${order.orderNumber}.pdf`,
-                              path: invoicePath,
-                          },
-                      ]
-                    : []
-            );
-            await notifyAdminsNewOrder(order);
-            console.log("✓ Guest email sent");
-        } catch (emailError) {
-            console.error("Guest email failed:", emailError);
-        }
-
-        if (invoicePath && fs.existsSync(invoicePath))
-            fs.unlinkSync(invoicePath);
+        /* ── 4. Stock, rewards, coupon, invoice, Shiprocket, emails ── */
+        await fulfillPaidOrder(paid, { emailTo: order.shippingAddress?.email });
 
         return res.status(201).json({
             success: true,
             message: "Order placed successfully",
-            order,
+            order: paid,
+            accessToken: createOrderAccessToken(paid._id),
             userId: user._id,
         });
     } catch (error) {
@@ -974,6 +855,7 @@ export const guestCreateCODOrder = async (req, res) => {
             success: true,
             message: "COD order placed successfully",
             order,
+            accessToken: createOrderAccessToken(order._id),
             isNewUser,
             userId: user._id,
         });
