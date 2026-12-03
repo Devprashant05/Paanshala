@@ -524,6 +524,74 @@ export const getMyOrders = async (req, res) => {
 };
 
 /* ======================================================
+   (PUBLIC) TRACK ORDER BY ORDER NUMBER
+   Order numbers are sequential and easy to guess, so this returns
+   only non-personal status details: no name, phone, email,
+   address or amounts.
+====================================================== */
+const TRACK_LABELS = {
+    PENDING_PAYMENT: "Awaiting payment",
+    PAID: "Order confirmed",
+    PROCESSING: "Being prepared",
+    SHIPPED: "Shipped",
+    DELIVERED: "Delivered",
+    CANCELLED: "Cancelled",
+};
+
+export const trackOrderByNumber = async (req, res) => {
+    try {
+        const orderNumber = String(req.params.orderNumber || "")
+            .trim()
+            .toUpperCase();
+
+        const notFound = () =>
+            res.status(404).json({
+                success: false,
+                message: "Order not found",
+            });
+
+        if (!/^PAAN-\d{2}-\d{1,8}$/.test(orderNumber)) return notFound();
+
+        const order = await Order.findOne({ orderNumber }).select(
+            "orderNumber status localStatus fulfillmentType paymentMethod payment.status scheduledDate scheduledTime items.name items.quantity shiprocket.courierName shiprocket.trackingNumber shiprocket.trackingUrl createdAt updatedAt"
+        );
+        if (!order) return notFound();
+
+        const isLocal = ["LOCAL", "MIXED"].includes(order.fulfillmentType);
+
+        res.status(200).json({
+            success: true,
+            order: {
+                orderNumber: order.orderNumber,
+                status: order.status,
+                statusLabel: TRACK_LABELS[order.status] || order.status,
+                paymentStatus: order.payment?.status,
+                paymentMethod: order.paymentMethod,
+                fulfillmentType: order.fulfillmentType,
+                localStatus: isLocal ? order.localStatus : undefined,
+                scheduledDate: isLocal ? order.scheduledDate : undefined,
+                scheduledTime: isLocal ? order.scheduledTime : undefined,
+                items: order.items.map((i) => ({
+                    name: i.name,
+                    quantity: i.quantity,
+                })),
+                courierName: order.shiprocket?.courierName,
+                trackingNumber: order.shiprocket?.trackingNumber,
+                trackingUrl: order.shiprocket?.trackingUrl,
+                placedAt: order.createdAt,
+                updatedAt: order.updatedAt,
+            },
+        });
+    } catch (error) {
+        console.error("trackOrderByNumber", error);
+        res.status(500).json({
+            success: false,
+            message: "Error while tracking order",
+        });
+    }
+};
+
+/* ======================================================
    (USER) GET ORDER DETAILS
 ====================================================== */
 // Only the order fields that customer pages need

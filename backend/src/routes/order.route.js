@@ -1,9 +1,11 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
 import {
     createPaymentOrder,
     verifyPaymentAndCreateOrder,
     getMyOrders,
     getOrderDetails,
+    trackOrderByNumber,
     getAllOrdersAdmin,
     updateOrderStatus,
     updateOrderAddress,
@@ -28,6 +30,15 @@ import { handleShiprocketWebhook } from "../controllers/shiprocket.webhook.contr
 
 const router = express.Router();
 
+// Public lookup: limit repeated requests from one IP
+const trackLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: "Too many requests. Try again soon." },
+});
+
 /* =========================
    SHIPROCKET WEBHOOK
    Public — no auth (Shiprocket calls this).
@@ -36,6 +47,12 @@ const router = express.Router();
 ========================= */
 
 router.post("/tracking/status", handleShiprocketWebhook);
+
+/* =========================
+   PUBLIC ORDER TRACKING (by order number)
+   GET /api/orders/track/PAAN-26-28
+========================= */
+router.get("/track/:orderNumber", trackLimiter, trackOrderByNumber);
 
 /* =========================
    GUEST
