@@ -123,7 +123,7 @@ export default function GiftingPage() {
         <div className="relative w-full aspect-4/3 sm:aspect-video md:aspect-16/7 lg:aspect-16/6">
           <Image
             src="/gifting.png"
-            alt="Paanshala gifting collection"
+            alt="Paan and mukhwas gift boxes with rose petals, brass bowls and betel leaves"
             fill
             priority
             sizes="100vw"
@@ -300,6 +300,9 @@ export default function GiftingPage() {
         )}
       </section>
 
+      {/* ── SEO content ── */}
+      <SeoContent />
+
       {/* ── Bulk gifting CTA ── */}
       <section className="max-w-7xl mx-auto px-4 md:px-8 pb-20">
         <div className="relative overflow-hidden rounded-3xl bg-linear-to-br from-[#1e3a0f] to-[#3d6820] px-6 md:px-14 py-12 md:py-14 text-center md:text-left flex flex-col md:flex-row items-center justify-between gap-8">
@@ -329,6 +332,95 @@ export default function GiftingPage() {
         </div>
       </section>
     </div>
+  );
+}
+
+/* ═══════════ SEO CONTENT ═══════════
+   Plain text in the page so search engines can read it.
+   Check every statement is true for your business before publishing. */
+const FAQS = [
+  {
+    q: "What kind of gifts does Paanshala offer?",
+    a: "Our gifting collection brings together paan and mukhwas gifts, packed to give. Browse the collection above to see what is available right now, and choose by occasion where categories are shown.",
+  },
+  {
+    q: "Can I order gifts in bulk for a wedding or corporate event?",
+    a: "Yes. For weddings, festivals, events and corporate gifting, visit our Bulk Order page or contact us and tell us what you have in mind.",
+  },
+  {
+    q: "Can I choose a delivery date for fresh paan gifts?",
+    a: "Fresh and pre-order items are made for a date and time you choose at checkout. Please allow at least 12 hours of advance notice.",
+  },
+  {
+    q: "Is there free delivery on gifts?",
+    a: "Shipping charges and any free-delivery offer are shown at checkout, before you pay.",
+  },
+  {
+    q: "Can I build my own paan gift box?",
+    a: "Yes. Use our Make Your Own Combo page to choose your own paan and put together a box.",
+  },
+];
+
+function SeoContent() {
+  return (
+    <section className="max-w-5xl mx-auto px-4 md:px-8 pb-16">
+      <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 md:p-10">
+        <h2 className="text-2xl md:text-3xl font-bold text-gray-900">
+          Paan gifts for every celebration
+        </h2>
+        <div className="mt-4 space-y-4 text-gray-600 leading-relaxed">
+          <p>
+            Paan has always been part of how India celebrates: at weddings,
+            festivals, family gatherings and moments of welcome. Paanshala
+            brings that tradition to you as thoughtfully packed gifts, ready to
+            give to someone you care about.
+          </p>
+          <p>
+            Whether you are looking for a gift for Diwali, a wedding, a
+            housewarming or a thank-you, our gifting collection has something to
+            suit. Planning something bigger? Our{" "}
+            <Link
+              href="/bulk-order"
+              className="text-[#2d5016] font-semibold underline underline-offset-2"
+            >
+              bulk and corporate orders
+            </Link>{" "}
+            are made for events and teams, and you can design your own box with{" "}
+            <Link
+              href="/create-your-paan"
+              className="text-[#2d5016] font-semibold underline underline-offset-2"
+            >
+              Make Your Own Combo
+            </Link>
+            . You can also explore the full{" "}
+            <Link
+              href="/shop"
+              className="text-[#2d5016] font-semibold underline underline-offset-2"
+            >
+              Paanshala shop
+            </Link>
+            .
+          </p>
+        </div>
+
+        <h2 className="mt-10 text-2xl md:text-3xl font-bold text-gray-900">
+          Gifting questions, answered
+        </h2>
+        <div className="mt-4 divide-y divide-gray-100">
+          {FAQS.map((f) => (
+            <details key={f.q} className="group py-4">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-semibold text-gray-900">
+                <h3 className="text-base md:text-lg font-semibold">{f.q}</h3>
+                <span className="text-[#d4af37] text-2xl leading-none transition-transform group-open:rotate-45">
+                  +
+                </span>
+              </summary>
+              <p className="mt-3 text-gray-600 leading-relaxed">{f.a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
 
