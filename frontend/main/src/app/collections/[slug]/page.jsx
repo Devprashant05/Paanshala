@@ -38,6 +38,8 @@ const SORT_OPTIONS = [
   { value: "newest", label: "Newest First" },
 ];
 
+const HIDDEN_COLLECTIONS = ["gifting"]; // slugs to hide from the Browse list
+
 const resolveName = (f) => (f && typeof f === "object" ? f.name : f) || "";
 const resolveId = (f) => (f && typeof f === "object" ? f._id : f) || null;
 
@@ -350,7 +352,12 @@ export default function CollectionPage() {
    PRODUCT CARD
    3-column big cards with image swap on hover
 ═══════════════════════════ */
-function ProductCard({ product, isAuthenticated, currentCategorySlug, categories }) {
+function ProductCard({
+  product,
+  isAuthenticated,
+  currentCategorySlug,
+  categories,
+}) {
   const router = useRouter();
   const { addToCart } = useCartStore();
   const { addItem: addGuestItem } = useGuestCartStore();
@@ -392,20 +399,25 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
   }, [product, categories]);
 
   const categoryName = resolveName(product.category);
-  const parentName   = resolveName(product.parentCategory);
+  const parentName = resolveName(product.parentCategory);
   const displayLabel =
     categoryName && categoryName !== parentName
       ? categoryName
       : parentName || categoryName;
 
-  const displayPrice  = hasVariants ? product.variants[0].discountedPrice : product.discountedPrice;
-  const originalPrice = hasVariants ? product.variants[0].originalPrice   : product.originalPrice;
+  const displayPrice = hasVariants
+    ? product.variants[0].discountedPrice
+    : product.discountedPrice;
+  const originalPrice = hasVariants
+    ? product.variants[0].originalPrice
+    : product.originalPrice;
 
   const priceRange =
     hasVariants && product.variants.length > 1
       ? (() => {
           const prices = product.variants.map((v) => v.discountedPrice);
-          const min = Math.min(...prices), max = Math.max(...prices);
+          const min = Math.min(...prices),
+            max = Math.max(...prices);
           return min === max ? `₹${min}` : `₹${min} – ₹${max}`;
         })()
       : null;
@@ -450,7 +462,8 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
         productId: product._id,
         name: product.name,
         categoryId: product.category?._id || product.category || null,
-        parentCategoryId: product.parentCategory?._id || product.parentCategory || null,
+        parentCategoryId:
+          product.parentCategory?._id || product.parentCategory || null,
         image: images[0] || null,
         price: displayPrice,
         originalPrice,
@@ -477,7 +490,8 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
         productId: product._id,
         name: product.name,
         categoryId: product.category?._id || product.category || null,
-        parentCategoryId: product.parentCategory?._id || product.parentCategory || null,
+        parentCategoryId:
+          product.parentCategory?._id || product.parentCategory || null,
         image: images[0] || null,
         price: displayPrice,
         originalPrice,
@@ -544,14 +558,18 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
         )}
         {!isOutOfStock && (
           <div className="absolute inset-x-0 bottom-0 h-12 bg-linear-to-t from-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end pb-2 justify-center z-10">
-            <span className="text-white text-xs font-semibold tracking-wide">View Details</span>
+            <span className="text-white text-xs font-semibold tracking-wide">
+              View Details
+            </span>
           </div>
         )}
       </Link>
 
       {/* Content */}
       <div className="flex flex-col flex-1 p-4 md:p-5">
-        <p className="text-[11px] text-black uppercase tracking-widest font-medium mb-1.5">{displayLabel}</p>
+        <p className="text-[11px] text-black uppercase tracking-widest font-medium mb-1.5">
+          {displayLabel}
+        </p>
 
         <Link href={`/shop/${product.slug}`}>
           <h3 className="font-bold text-[15px] md:text-base text-gray-900 line-clamp-2 leading-snug mb-2 group-hover:text-[#2d5016] transition-colors">
@@ -567,12 +585,18 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
 
         <div className="flex items-baseline gap-2 flex-wrap mb-2">
           {priceRange ? (
-            <span className="text-lg font-extrabold text-gray-900">{priceRange}</span>
+            <span className="text-lg font-extrabold text-gray-900">
+              {priceRange}
+            </span>
           ) : (
             <>
-              <span className="text-xl font-extrabold text-[#2d5016]">₹{displayPrice}</span>
+              <span className="text-xl font-extrabold text-[#2d5016]">
+                ₹{displayPrice}
+              </span>
               {discount > 0 && (
-                <span className="text-sm text-gray-400 line-through font-medium">₹{originalPrice}</span>
+                <span className="text-sm text-gray-400 line-through font-medium">
+                  ₹{originalPrice}
+                </span>
               )}
             </>
           )}
@@ -583,17 +607,25 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
             <span className="text-[10px] sm:text-[11px] font-bold text-green-600 bg-green-50 border border-green-200 px-2 py-0.5 sm:py-1 rounded-full whitespace-nowrap">
               {discount}% off
             </span>
-          ) : <span />}
+          ) : (
+            <span />
+          )}
           {product.averageRating > 0 ? (
             <div className="flex items-center gap-0.5 sm:gap-1">
               <Star className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-[#d4af37] text-[#d4af37]" />
-              <span className="text-[11px] sm:text-[12px] font-semibold text-gray-700">{product.averageRating.toFixed(1)}</span>
-              <span className="text-[10px] sm:text-[11px] text-gray-400">({product.totalReviews})</span>
+              <span className="text-[11px] sm:text-[12px] font-semibold text-gray-700">
+                {product.averageRating.toFixed(1)}
+              </span>
+              <span className="text-[10px] sm:text-[11px] text-gray-400">
+                ({product.totalReviews})
+              </span>
             </div>
           ) : (
             <div className="flex items-center gap-0.5 sm:gap-1">
               <Star className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-black" />
-              <span className="text-[8px] sm:text-[11px] text-black">No reviews</span>
+              <span className="text-[8px] sm:text-[11px] text-black">
+                No reviews
+              </span>
             </div>
           )}
         </div>
@@ -609,7 +641,6 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
               <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span>Make Paan Box</span>
             </button>
-
           ) : requiresScheduling ? (
             // Paan Thaal / scheduling → single full-width "Order Now" button only
             <button
@@ -625,7 +656,6 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
               <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span>Order Now</span>
             </button>
-
           ) : (
             // Regular products → Add to Cart + Buy Now
             <>
@@ -642,11 +672,20 @@ function ProductCard({ product, isAuthenticated, currentCategorySlug, categories
                 )}
               >
                 {isAdding ? (
-                  <><Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" /><span>Adding...</span></>
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" />
+                    <span>Adding...</span>
+                  </>
                 ) : isPaan ? (
-                  <><Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" />Options</>
+                  <>
+                    <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    Options
+                  </>
                 ) : (
-                  <><ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4" />Add To Cart</>
+                  <>
+                    <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    Add To Cart
+                  </>
                 )}
               </button>
 
@@ -821,23 +860,28 @@ function FilterDrawer({
                   Browse Collections
                 </p>
                 <div className="space-y-1">
-                  {categories.map((cat) => (
-                    <Link
-                      key={cat._id}
-                      href={`/collections/${cat.slug}`}
-                      onClick={onClose}
-                      className={cn(
-                        "flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition-colors",
-                        cat.slug === currentCategory?.slug ||
-                          cat._id === currentCategory?.rootCategory?._id
-                          ? "bg-[#d4af37]/10 text-[#2d5016] font-semibold"
-                          : "text-gray-600 hover:bg-gray-50",
-                      )}
-                    >
-                      <span>{cat.name}</span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-40" />
-                    </Link>
-                  ))}
+                  {categories
+                    .filter(
+                      (cat) =>
+                        !HIDDEN_COLLECTIONS.includes(cat.slug?.toLowerCase()),
+                    )
+                    .map((cat) => (
+                      <Link
+                        key={cat._id}
+                        href={`/collections/${cat.slug}`}
+                        onClick={onClose}
+                        className={cn(
+                          "flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition-colors",
+                          cat.slug === currentCategory?.slug ||
+                            cat._id === currentCategory?.rootCategory?._id
+                            ? "bg-[#d4af37]/10 text-[#2d5016] font-semibold"
+                            : "text-gray-600 hover:bg-gray-50",
+                        )}
+                      >
+                        <span>{cat.name}</span>
+                        <ChevronRight className="w-3.5 h-3.5 opacity-40" />
+                      </Link>
+                    ))}
                 </div>
               </div>
             </div>

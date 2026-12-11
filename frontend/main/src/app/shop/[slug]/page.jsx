@@ -261,6 +261,9 @@ export default function ProductDetailPage() {
   const parentCatName = resolveName(currentProduct.parentCategory);
   const categorySlug = resolveSlug(currentProduct.category);
   const parentCatSlug = resolveSlug(currentProduct.parentCategory);
+  const isGifting = [categorySlug, parentCatSlug].some(
+    (s) => s?.toLowerCase() === "gifting",
+  );
 
   const isCreatePaanBoxProduct =
     parentCatName === "Fresh Paan" && categoryName !== "Paan Truffle";
@@ -305,7 +308,7 @@ export default function ProductDetailPage() {
   /* ── Virtual weight options for non-paan products with baseWeight ── */
   // Generates: 1× (base), 2× (5% off), 3× (10% off) options on the fly
   const baseWeight =
-    !isPaan && !hasVariants && currentProduct.baseWeight
+    !isPaan && !hasVariants && !isGifting && currentProduct.baseWeight
       ? currentProduct.baseWeight
       : null;
 
@@ -750,7 +753,7 @@ export default function ProductDetailPage() {
             )}
 
             {/* ── DB Variant selector (paan setSize or non-paan size/weight field) ── */}
-            {hasVariants && (
+            {hasVariants && !isGifting && (
               <div>
                 {/* Label row: "Size: 150 g" style */}
                 <div className="flex items-center gap-2 mb-3">

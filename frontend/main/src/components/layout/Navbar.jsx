@@ -174,7 +174,13 @@ export default function Navbar() {
   }, [openMenu]);
 
   const catSlug = (cat) => `/collections/${cat.slug}`;
-  const parentCategories = categories.filter((cat) => cat.level === 0);
+  const HIDDEN_SHOP_CATEGORIES = ["gifting"]; // slugs to hide from the Shop menu
+
+  const parentCategories = categories.filter(
+    (cat) =>
+      cat.level === 0 &&
+      !HIDDEN_SHOP_CATEGORIES.includes(cat.slug?.toLowerCase()),
+  );
 
   const currentSlide = slides[activeIndex] || slides[0];
 
@@ -345,8 +351,8 @@ export default function Navbar() {
                 />
                 <NavLink href="/bulk-order">Bulk Order</NavLink>
                 <NavLink href="/create-your-paan">Make Your Own Combo</NavLink>
+                <NavLink href="/gifting">Gifting</NavLink>
                 <NavLink href="/our-story">Our Story</NavLink>
-                <NavLink href="/paan-catering">Paan Catering</NavLink>
                 <NavLink href="/journal">Paan Stories</NavLink>
                 <NavLink href="/get-in-touch">Contact</NavLink>
               </nav>
@@ -755,11 +761,11 @@ function MobileMenu({
                 <MobileLink href="/create-your-paan" onClick={onClose}>
                   Make Your Own Combo
                 </MobileLink>
+                <MobileLink href="/gifting" onClick={onClose}>
+                  Gifting
+                </MobileLink>
                 <MobileLink href="/our-story" onClick={onClose}>
                   Our Story
-                </MobileLink>
-                <MobileLink href="/paan-catering" onClick={onClose}>
-                  Paan Catering
                 </MobileLink>
                 <MobileLink href="/journal" onClick={onClose}>
                   Paan Stories
