@@ -51,6 +51,12 @@ export default async function sitemap() {
       priority: 0.8,
     },
     {
+      url: `${BASE_URL}/gifting`,
+      lastModified: new Date(),
+      changeFrequency: "monthly",
+      priority: 0.8,
+    },
+    {
       url: `${BASE_URL}/bulk-order`,
       lastModified: new Date(),
       changeFrequency: "monthly",

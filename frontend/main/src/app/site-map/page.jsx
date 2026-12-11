@@ -240,6 +240,7 @@ export default async function SiteMapPage() {
             label="Paan Catering"
             sub="/paan-catering"
           />
+          <StaticLink href="/gifting" label="Gifting" sub="/gifting" />
           <StaticLink href="/bulk-order" label="Bulk Order" sub="/bulk-order" />
           <StaticLink href="/our-story" label="Our Story" sub="/our-story" />
           <StaticLink
